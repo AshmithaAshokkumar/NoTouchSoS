@@ -1,129 +1,117 @@
 package com.example.notouchemergencysos
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.Location
 import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.util.Log
-import android.widget.TextView
+import android.speech.*
+import android.telephony.SmsManager
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.google.android.gms.location.*
 import java.util.Locale
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationServices
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
 
     private lateinit var speechRecognizer: SpeechRecognizer
-    private lateinit var recognizerIntent: Intent
+    private lateinit var recognizerIntent: android.content.Intent
+    private lateinit var fusedLocationClient: FusedLocationProviderClient
+
+    private val emergencyNumber = "9894569494"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setContentView(android.R.layout.simple_list_item_1)
 
-        val serviceIntent = Intent(this, VoiceDetectionService::class.java)
-        startForegroundService(serviceIntent)
+        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
 
-        val tv = TextView(this)
-        tv.text = "🎧 Listening for emergency words...\nSay: HELP / SAVE ME"
-        tv.textSize = 18f
-        tv.setPadding(40, 200, 40, 40)
-        setContentView(tv)
-
-        // Mic permission
-        if (ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.RECORD_AUDIO
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(Manifest.permission.RECORD_AUDIO),
-                1
-            )
-        } else {
-            startListening()
-        }
+        requestPermissions()
+        setupSpeechRecognizer()
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 1 && grantResults.isNotEmpty()
-            && grantResults[0] == PackageManager.PERMISSION_GRANTED
-        ) {
-            startListening()
-        }
+    private fun requestPermissions() {
+        val permissions = arrayOf(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.SEND_SMS,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        )
+
+        ActivityCompat.requestPermissions(this, permissions, 101)
     }
 
-    private fun startListening() {
+    private fun setupSpeechRecognizer() {
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
 
-        recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        recognizerIntent = android.content.Intent(
+            RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+        ).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         }
 
         speechRecognizer.setRecognitionListener(object : RecognitionListener {
-
-            override fun onReadyForSpeech(params: Bundle?) {
-                Log.d("SR", "Ready for speech")
-            }
-
-            override fun onBeginningOfSpeech() {
-                Log.d("SR", "Speech started")
-            }
-
-            override fun onRmsChanged(rmsdB: Float) {
-                Log.d("MIC", "Mic level: $rmsdB")
-            }
-
             override fun onResults(results: Bundle?) {
-                val matches =
+                val text =
                     results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.joinToString(" ")
+                        ?.lowercase()
 
-                matches?.forEach {
-                    Log.d("RESULT", it)
-                    if (it.lowercase().contains("help") ||
-                        it.lowercase().contains("save me")
-                    ) {
-                        Toast.makeText(
-                            this@MainActivity,
-                            "🚨 EMERGENCY DETECTED",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
+                if (text != null && text.contains("help")) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "🚨 Emergency detected",
+                        Toast.LENGTH_SHORT
+                    ).show()
+
+                    getLocationAndSendSms()
                 }
 
-                // restart listening
                 speechRecognizer.startListening(recognizerIntent)
             }
-
-            override fun onPartialResults(partialResults: Bundle?) {}
 
             override fun onError(error: Int) {
-                Log.e("SR_ERROR", error.toString())
                 speechRecognizer.startListening(recognizerIntent)
             }
 
-            override fun onEndOfSpeech() {
-                Log.d("SR", "Speech ended")
-            }
-
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
 
         speechRecognizer.startListening(recognizerIntent)
+    }
+
+    private fun getLocationAndSendSms() {
+        if (ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) != PackageManager.PERMISSION_GRANTED
+        ) return
+
+        fusedLocationClient.lastLocation.addOnSuccessListener { location: Location? ->
+            val msg = if (location != null) {
+                "🚨 EMERGENCY!\nLocation:\nhttps://maps.google.com/?q=${location.latitude},${location.longitude}"
+            } else {
+                "🚨 EMERGENCY! Location unavailable."
+            }
+            sendSms(msg)
+        }
+    }
+
+    private fun sendSms(message: String) {
+        val sms = SmsManager.getDefault()
+        sms.sendTextMessage(emergencyNumber, null, message, null, null)
     }
 
     override fun onDestroy() {
